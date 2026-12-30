@@ -1,3 +1,6 @@
-cmake_minimum_required(VERSION 3.16.0)
+cmake_minimum_required(VERSION 3.16)
+add_compile_options("-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/..=/build" "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=/src" "-ffile-prefix-map=$ENV{IDF_PATH}=/idf")
+set(EXTRA_COMPONENT_DIRS "src")
+set(PROJECT_VER "v2026.12.3")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(esp-ebus)

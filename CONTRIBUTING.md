@@ -1,6 +1,6 @@
-# Contributing to esp-arduino-ebus
+# Contributing to Darkman Ariston eBUS MQTT Control
 
-Thank you for your interest in contributing to the esp-arduino-ebus project! To maintain high code quality and architectural consistency, please follow these guidelines for all new code.
+Thank you for your interest in contributing to the Darkman Ariston eBUS MQTT Control project! To maintain high code quality and architectural consistency, please follow these guidelines for all new code.
 
 ## Coding Standards
 

@@ -1,5 +1,29 @@
 #if defined(EBUS_INTERNAL)
 #include "Schedule.hpp"
+#include "Ariston.hpp"
+#include <new>
+extern void countBusDrop();
+#include <ctime>
+#include <cstdio>
+
+#include "Mqtt.hpp"
+static void ariPublish(const char* key,int value,int divisor,int mode){
+  const bool retained=mode==2;
+  char topic[92],json[112],stamp[32]={};
+  snprintf(topic,sizeof(topic),mode>=3?"values/ari_%s":"state/%s",key);
+  if(mode==1||mode==2||mode==4){
+    time_t now=time(nullptr);
+    struct tm utc{};
+    if(now>1700000000&&gmtime_r(&now,&utc))strftime(stamp,sizeof(stamp),"%Y-%m-%dT%H:%M:%SZ",&utc);
+  }
+  char val[24];
+  if(divisor==1)snprintf(val,sizeof(val),"%d",value);
+  else snprintf(val,sizeof(val),"%s%d.%d",value<0?"-":"",abs(value)/10,abs(value)%10);
+  if(stamp[0])snprintf(json,sizeof(json),R"({"value":%s,"measured_at":"%s"})",val,stamp);
+  else snprintf(json,sizeof(json),R"({"value":%s})",val);
+  mqtt.publish(topic,retained?1:0,retained,json,true);
+}
+
 
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -39,15 +63,15 @@ void Schedule::start(ebus::Bus* bus, ebus::Request* request,
 
   if (ebusRequest && ebusHandler) {
     ebusHandler->setBusRequestWonCallback([this]() {
-      CallbackEvent* event = new CallbackEvent();
+      CallbackEvent* event = new(std::nothrow) CallbackEvent(); if (!event) {countBusDrop(); return;}
       event->type = CallbackType::won;
-      eventQueue.try_push(event);
+      if (!eventQueue.try_push(event)) { delete event; countBusDrop(); }
     });
 
     ebusHandler->setBusRequestLostCallback([this]() {
-      CallbackEvent* event = new CallbackEvent();
+      CallbackEvent* event = new(std::nothrow) CallbackEvent(); if (!event) {countBusDrop(); return;}
       event->type = CallbackType::lost;
-      eventQueue.try_push(event);
+      if (!eventQueue.try_push(event)) { delete event; countBusDrop(); }
     });
 
     ebusHandler->setReactiveMasterSlaveCallback(reactiveMasterSlaveCallback);
@@ -57,29 +81,29 @@ void Schedule::start(ebus::Bus* bus, ebus::Request* request,
                const ebus::TelegramType& telegramType,
                const std::vector<uint8_t>& master,
                const std::vector<uint8_t>& slave) {
-          CallbackEvent* event = new CallbackEvent();
+          CallbackEvent* event = new(std::nothrow) CallbackEvent(); if (!event) {countBusDrop(); return;}
           event->type = CallbackType::telegram;
           event->mode = mode;
           event->data.messageType = messageType;
           event->data.telegramType = telegramType;
           event->data.master = master;
           event->data.slave = slave;
-          eventQueue.try_push(event);
+          if (!eventQueue.try_push(event)) { delete event; countBusDrop(); }
         });
 
     ebusHandler->setErrorCallback([this](const std::string& error,
                                          const std::vector<uint8_t>& master,
                                          const std::vector<uint8_t>& slave) {
-      CallbackEvent* event = new CallbackEvent();
+      CallbackEvent* event = new(std::nothrow) CallbackEvent(); if (!event) {countBusDrop(); return;}
       event->type = CallbackType::error;
       event->data.message = error;
       event->data.master = master;
       event->data.slave = slave;
-      eventQueue.try_push(event);
+      if (!eventQueue.try_push(event)) { delete event; countBusDrop(); }
     });
 
     // Start the scheduleRunner task
-    xTaskCreate(&Schedule::taskFunc, "scheduleRunner", 4096, this, 2,
+    xTaskCreate(&Schedule::taskFunc, "scheduleRunner", 6144, this, 2,
                 &scheduleTaskHandle);
 
     // enqueue Inquiry of Existence at startup to discover all devices
@@ -670,7 +694,8 @@ void Schedule::processActive(const Mode& mode,
       // No additional actions needed, just cleanup below
       break;
     case Mode::send:
-      mqtt.publishData("send", master, slave);
+      if(forward) mqtt.publishData("send", master, slave);
+      if(const char* key=ari::ack(master))mqtt.publish("ari/ack",0,false,key);
       break;
     case Mode::read:  // not used yet
       mqtt.publishData("read", master, slave);
@@ -689,6 +714,7 @@ void Schedule::processActive(const Mode& mode,
 
 void Schedule::processPassive(const std::vector<uint8_t>& master,
                               const std::vector<uint8_t>& slave) {
+  if (!forward) ari::decode(master,slave,ariPublish);
   if (forward) {
     size_t count = std::count_if(forwardfilters.begin(), forwardfilters.end(),
                                  [&master](const std::vector<uint8_t>& vec) {

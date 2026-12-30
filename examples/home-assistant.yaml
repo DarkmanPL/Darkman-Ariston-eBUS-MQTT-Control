@@ -1,0 +1,38 @@
+# Home Assistant package. Replace ebus/boiler everywhere if needed.
+mqtt:
+  sensor:
+    - name: "Ariston water pressure"
+      unique_id: darkman_example_pressure
+      state_topic: "ebus/boiler/values/ari_pressure"
+      value_template: "{{ value_json.value }}"
+      unit_of_measurement: "bar"
+      device_class: pressure
+      state_class: measurement
+      availability_topic: "ebus/boiler/available"
+      availability_template: "{{ value_json.value }}"
+      expire_after: 1800
+    - name: "Ariston flow temperature"
+      unique_id: darkman_example_flow
+      state_topic: "ebus/boiler/values/ari_flow"
+      value_template: "{{ value_json.value }}"
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state_class: measurement
+      availability_topic: "ebus/boiler/available"
+      availability_template: "{{ value_json.value }}"
+      expire_after: 1800
+
+# Optional. Remove this section for passive monitoring.
+script:
+  darkman_example_pressure_read:
+    alias: "Ariston request pressure"
+    mode: single
+    sequence:
+      - action: mqtt.publish
+        data:
+          topic: "ebus/boiler/request"
+          qos: 0
+          retain: false
+          payload: >-
+            {{ {"id":"ari","op":"read","key":"pressure","ts":now().timestamp() | int} | to_json }}
+      - delay: "00:00:02"

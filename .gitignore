@@ -6,3 +6,10 @@
 sdkconfig.esp32*
 managed_components
 build/
+sdkconfig
+sdkconfig.old
+*.bin
+*.elf
+*.map
+.env
+secrets.yaml

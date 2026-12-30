@@ -1,5 +1,7 @@
 #if defined(EBUS_INTERNAL)
 #include "Mqtt.hpp"
+#include "Ariston.hpp"
+#include <ctime>
 
 #include <esp_timer.h>
 
@@ -91,6 +93,7 @@ void Mqtt::setup(const char* id) {
   mqtt_cfg.session.last_will.retain = 1;
   // Keep-alive interval in seconds
   mqtt_cfg.session.keepalive = 60;
+  mqtt_cfg.outbox.limit = 8192;
 }
 
 void Mqtt::setServer(const char* host, uint16_t port) {
@@ -117,6 +120,7 @@ void Mqtt::setRootTopic(const std::string& topic) {
   }
   willTopic = rootTopic + "available";
   requestTopic = rootTopic + "request";
+  mqtt_cfg.session.last_will.topic = willTopic.c_str();
 }
 
 void Mqtt::setEnabled(const bool enable) { enabled = enable; }
@@ -136,7 +140,7 @@ void Mqtt::publish(const char* topic, uint8_t qos, bool retain,
   if (!enabled) return;
 
   std::string mqttTopic = prefix ? rootTopic + topic : topic;
-  esp_mqtt_client_publish(client, mqttTopic.c_str(), payload, 0, qos, retain);
+  if (esp_mqtt_client_publish(client, mqttTopic.c_str(), payload, 0, qos, retain)<0){extern void countMqttError(); countMqttError();}
 }
 
 void Mqtt::enqueueOutgoing(const OutgoingAction& action) {
@@ -242,6 +246,24 @@ void Mqtt::eventHandler(void* handler_args, esp_event_base_t base,
               ? idNode->valuestring
               : "";
 
+      if(id=="ari"){
+        const auto *op=cJSON_GetObjectItemCaseSensitive(doc,"op");
+        const auto *key=cJSON_GetObjectItemCaseSensitive(doc,"key");
+        const auto *value=cJSON_GetObjectItemCaseSensitive(doc,"value");
+        const auto *ts=cJSON_GetObjectItemCaseSensitive(doc,"ts");
+        if(!event->retain && cJSON_IsString(op)){
+          const bool write=!strcmp(op->valuestring,"set");
+          const double age=cJSON_IsNumber(ts)?difftime(time(nullptr),0)-ts->valuedouble:999;
+          if(!strcmp(op->valuestring,"ping"))mqtt.publish("ari/status",0,false,"v2026.12.3");
+          else if((write||!strcmp(op->valuestring,"read")) && cJSON_IsString(key)
+               && (!write||cJSON_IsNumber(value)) && age>=-2 && age<10){
+            auto cmd=ari::command(key->valuestring,write,write?value->valuedouble:0);
+            if(!cmd.empty()) schedule.handleSend(cmd);
+          }
+        }
+        cJSON_Delete(doc);
+        return;
+      }
       auto it = mqtt.commandHandlers.find(id);
       if (it != mqtt.commandHandlers.end()) {
         it->second(doc);

@@ -249,6 +249,7 @@ const std::string getMqttStatusJson() {
   const uint32_t free_heap = esp_get_free_heap_size();
 
   cJSON* doc = cJSON_CreateObject();
+  extern void healthJson(cJSON*);healthJson(doc);
   cJSON_AddNumberToObject(doc, "reset_code", reset_code);
   cJSON_AddNumberToObject(doc, "uptime", uptime);
   cJSON_AddNumberToObject(doc, "free_heap", free_heap);
@@ -309,7 +310,9 @@ void saveParamsCallback() {
 #endif
 }
 
+extern void healthStage(unsigned);
 const std::string getStatusJson() {
+  healthStage(1);
   const uint32_t uptime = (uint32_t)(esp_timer_get_time() / 1000ULL);
   const uint32_t free_heap = esp_get_free_heap_size();
 
@@ -340,7 +343,7 @@ const std::string getStatusJson() {
 #endif
 
   // Firmware
-  cJSON* firmware = cJSON_AddObjectToObject(doc, "Firmware");
+  healthStage(2); cJSON* firmware = cJSON_AddObjectToObject(doc, "Firmware");
   cJSON_AddStringToObject(firmware, "Version", AUTO_VERSION);
   cJSON_AddStringToObject(firmware, "SDK", esp_get_idf_version());
 #if !defined(EBUS_INTERNAL)
@@ -368,7 +371,7 @@ const std::string getStatusJson() {
   cJSON_AddNumberToObject(chip, "Flash_Chip_Size", flash_size_json);
 
   // WIFI
-  cJSON* wifi = cJSON_AddObjectToObject(doc, "WIFI");
+  healthStage(3); cJSON* wifi = cJSON_AddObjectToObject(doc, "WIFI");
   cJSON_AddNumberToObject(wifi, "Last_Connect",
                           WifiNetworkManager::getLastConnect());
   cJSON_AddNumberToObject(wifi, "Reconnect_Count",
@@ -422,7 +425,7 @@ const std::string getStatusJson() {
 
 // SNTP
 #if defined(EBUS_INTERNAL)
-  cJSON* sntp = cJSON_AddObjectToObject(doc, "SNTP");
+  healthStage(4); cJSON* sntp = cJSON_AddObjectToObject(doc, "SNTP");
   cJSON_AddBoolToObject(sntp, "Enabled", configManager.readBool("sntpEnabled"));
   const char* activeSntpServer = esp_sntp_getservername(0);
   if (activeSntpServer != nullptr) {
@@ -438,7 +441,7 @@ const std::string getStatusJson() {
 #endif
 
   // eBUS
-  cJSON* ebus = cJSON_AddObjectToObject(doc, "eBUS");
+  healthStage(5); cJSON* ebus = cJSON_AddObjectToObject(doc, "eBUS");
   cJSON_AddNumberToObject(ebus, "PWM", get_pwm());
 #if defined(EBUS_INTERNAL)
   cJSON_AddStringToObject(
@@ -450,7 +453,7 @@ const std::string getStatusJson() {
                           configManager.readInt("busisrOffset", 80));
 
   // Schedule
-  cJSON* scheduleObj = cJSON_AddObjectToObject(doc, "Schedule");
+  healthStage(6); cJSON* scheduleObj = cJSON_AddObjectToObject(doc, "Schedule");
   cJSON_AddBoolToObject(scheduleObj, "Inquiry_Of_Existence",
                         configManager.readBool("inquiryExistPrm"));
   cJSON_AddBoolToObject(scheduleObj, "Scan_On_Startup",
@@ -463,7 +466,7 @@ const std::string getStatusJson() {
                           store.getPassiveCommands());
 
   // MQTT
-  cJSON* mqttObj = cJSON_AddObjectToObject(doc, "MQTT");
+  healthStage(7); cJSON* mqttObj = cJSON_AddObjectToObject(doc, "MQTT");
   cJSON_AddBoolToObject(mqttObj, "Enabled", mqtt.isEnabled());
   cJSON_AddStringToObject(mqttObj, "Server",
                           configManager.readString("mqttServer").c_str());
@@ -475,7 +478,7 @@ const std::string getStatusJson() {
   cJSON_AddBoolToObject(mqttObj, "Publish_Timing", schedule.getPublishTiming());
 
   // HomeAssistant
-  cJSON* homeAssistant = cJSON_AddObjectToObject(doc, "Home_Assistant");
+  healthStage(8); cJSON* homeAssistant = cJSON_AddObjectToObject(doc, "Home_Assistant");
   cJSON_AddBoolToObject(homeAssistant, "Enabled", mqttha.isEnabled());
 #endif
 
@@ -487,6 +490,7 @@ const std::string getStatusJson() {
 }
 
 extern "C" void app_main(void) {
+  extern void healthBoot();healthBoot();
   DebugSer.begin(115200);
   DebugSer.setDebugOutput(true);
 

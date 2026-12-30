@@ -25,7 +25,7 @@ bool ensureLittlefsMounted() {
   conf.base_path = kLittlefsBasePath;
   conf.partition_label = kLittlefsPartitionLabel;
   conf.partition = nullptr;
-  conf.format_if_mount_failed = true;
+  conf.format_if_mount_failed = false;
   conf.read_only = false;
   conf.dont_mount = false;
   conf.grow_on_mount = false;

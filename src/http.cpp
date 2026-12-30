@@ -1,3 +1,4 @@
+extern void healthStage(unsigned);
 #include "http.hpp"
 
 #include <cJSON.h>
@@ -194,6 +195,7 @@ esp_err_t handleAdcState(httpd_req_t* req) {
 esp_err_t handleStatusApi(httpd_req_t* req) {
   HttpUtils::sendResponse(req, "200 OK", "application/json;charset=utf-8",
                           getStatusJson());
+  ::healthStage(0);
   return ESP_OK;
 }
 
