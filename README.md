@@ -1,6 +1,6 @@
 # Darkman Ariston eBUS MQTT Control
 
-**v2026.12.3** · Third release in December 2026 · ESP32-C3 · ESP-IDF 5.5.3
+**v2026.12.4** · Fourth release in December 2026 · ESP32-C3 · ESP-IDF 5.5.3
 
 The adapter decodes Ariston heating and domestic hot water (DHW) telegrams locally. It publishes measurements to MQTT and accepts named requests. Home Assistant can use the results without processing the raw bus traffic. No Node-RED flow or vendor cloud account is required for this path.
 
@@ -36,6 +36,23 @@ Connect the [MQTT integration](https://www.home-assistant.io/integrations/mqtt/)
 | Control a setting from a helper | Trigger on an explicit user change, validate limits, check availability, publish once, wait for the matching acknowledgement and verify fresh state. Stop on timeout. Prevent echoed state changes from triggering another write. |
 | Timed DHW boost or schedules | Add a separate automation for your chosen policy and restore mode. Keep one controller responsible for each schedule. |
 
+## Local state generation in v2026.12.4
+
+Use the supplied passive command names without renaming them. The firmware combines those observations with the built-in decoder. It sends changed snapshots and repeats available snapshots about once per minute. It waits for the required observations after boot. When a measurement expires, the affected snapshot reports offline. Monitor the adapter's Last Will as well. A disconnected adapter cannot publish its own expiry message.
+
+| Relative topic | Content |
+| --- | --- |
+| `climate/co` | JSON with availability, status code, flame, mode, action, current room temperature and observed setpoint |
+| `water_heater/cwu` | JSON with availability, mode, measured tank temperature, active target and profile details |
+| `state/season` | Off, Summer, Heating only or Winter |
+| `state` | Device telemetry including reason, min_heap, largest, bus_drops and mqtt_errors |
+
+Use the [Home Assistant example](examples/home-assistant.yaml) for read-only access. The combined topics report state. They do not accept commands. Keep your command validation, schedules and confirmation logic. Disable any former periodic publisher on these three topics only after you have verified the new messages. Use a single publisher per state topic.
+
+Passive numeric samples are sent on change or on the next observation at least 60 seconds after publication. This does not invent a fresh observation for a silent register. Direct active responses can bypass suppression. Repeated receipt of an unchanging value may leave Home Assistant's last-changed time unchanged.
+
+The public build uses one configured root and English strings. Existing customized installations can supply their own external `LocalProfile.hpp` following [DefaultProfile.hpp](include/DefaultProfile.hpp) and build with `idf.py -DARISTON_PROFILE=/absolute/path/to/profile build`. A nonempty stateRoot needs a trailing slash and moves only state subtopics and combined snapshots. Keep the profile outside the repository. The OTA application attached to this release does not include a private profile.
+
 ## MQTT reference
 
 All topics below are relative to the configured root. Publish requests at QoS 0 with **retain false**. Never retain commands. Clear any old retained requests before connecting the adapter.
@@ -68,9 +85,11 @@ The OTA application is `build/esp-ebus.bin`. For the host test, use a C++17 comp
 ```sh
 c++ -std=c++17 -Iinclude test/ari.cpp -o ari-test
 ./ari-test
+c++ -std=c++17 -Iinclude test/state.cpp -o state-test
+./state-test
 ```
 
-Expected output is `PASS 83`. This checks protocol examples, truncated frames, command boundaries and acknowledgement matching. It cannot verify wiring, network stability or appliance compatibility.
+Look for `PASS 83` and `PASS state` respectively. This checks protocol examples, truncated frames, command boundaries and acknowledgement matching. It cannot verify wiring, network stability or appliance compatibility.
 
 ## Credits and license
 

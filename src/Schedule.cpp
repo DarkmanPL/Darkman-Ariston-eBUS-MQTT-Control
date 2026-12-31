@@ -7,7 +7,82 @@ extern void countBusDrop();
 #include <cstdio>
 
 #include "Mqtt.hpp"
+#include "AristonState.hpp"
+#include "Store.hpp"
+#include <esp_timer.h>
+#include <atomic>
+
+namespace {
+ari::State observed;
+ari::Cache published;
+bool solicited=false;
+std::atomic<bool> refresh{true};
+uint64_t clockSeconds() { return esp_timer_get_time()/1000000ULL; }
+
+bool emitState(const char* topic,const char* payload,bool retain=false) {
+  bool local=profile::stateRoot[0]!=0;
+  auto path=std::string(profile::stateRoot)+topic;
+  return mqtt.telemetry(path.c_str(),payload,retain,!local);
+}
+
+void renderState() {
+  static uint64_t next=0;
+  static std::string last[3];
+  static uint64_t heartbeat[3]{};
+  const auto now=clockSeconds();
+  if (now<next || !mqtt.isConnected()) return;
+  next=now+1;
+  if (refresh.exchange(false)) {
+    for (auto& t:heartbeat) t=0;
+    for (auto& e:published.entries) e.next=0;
+  }
+  observed.render(now,[&](const char* topic,const char* payload) {
+    const unsigned i=topic[0]=='s'?0:topic[0]=='c'?1:2;
+    if (now<heartbeat[i] && last[i]==payload) return;
+    if (emitState(topic,payload)) {
+      last[i]=payload;
+      heartbeat[i]=now+60;
+    }
+  });
+}
+}
+void refreshAriston() { refresh.store(true); }
+
+// Called synchronously by the schedule task after the command store updates.
+bool passiveAriston(const char* key,const char* json) {
+  static const char* const names[]={"ari_dhw","ari_dhw_target","ari_fan_speed","ari_flame",
+    "ari_flow","ari_flow_target","ari_gateway","ari_heat_offset","ari_heat_range",
+    "ari_heat_request","ari_heating","ari_outside","ari_pressure","ari_pump_pwm",
+    "ari_return","ari_room","ari_status","ari_target"};
+  for(auto name:names) if(!strcmp(name,key)) {
+    double x;
+    if (sscanf(json,"{\"value\":%lf}",&x)!=1 || !std::isfinite(x) || fabs(x)>100000) return false;
+    auto now=clockSeconds();
+    observed.observe(name,x,now);
+    if (mqtt.isConnected() && published.due(name+4,int(std::round(x*10)),now,solicited)) {
+      auto topic=std::string("values/")+name;
+      if (!mqtt.telemetry(topic.c_str(),json,false,true)) refreshAriston();
+    }
+    return true;
+  }
+  return false;
+}
+
 static void ariPublish(const char* key,int value,int divisor,int mode){
+  const auto seconds=clockSeconds();
+  observed.observe(key,double(value)/divisor,seconds);
+  if (mode>=3) {
+    // Update the web panel for alternate and actively requested frames.
+    auto cmd=store.findCommand(std::string("ari_")+key);
+    if (cmd && !cmd->getActive() && cmd->getDivider()==divisor &&
+        (cmd->getLength()==2 || (cmd->getLength()==1 && value>=0 && value<=255))) {
+      std::vector<uint8_t> bytes{uint8_t(value)};
+      if(cmd->getLength()==2) bytes.push_back(uint8_t(value>>8));
+      cmd->setData(bytes);
+      cmd->setLast(uint32_t(esp_timer_get_time()/1000ULL));
+    }
+  }
+  if (!mqtt.isConnected() || !published.due(key,value*(10/divisor),seconds,solicited)) return;
   const bool retained=mode==2;
   char topic[92],json[112],stamp[32]={};
   snprintf(topic,sizeof(topic),mode>=3?"values/ari_%s":"state/%s",key);
@@ -19,9 +94,9 @@ static void ariPublish(const char* key,int value,int divisor,int mode){
   char val[24];
   if(divisor==1)snprintf(val,sizeof(val),"%d",value);
   else snprintf(val,sizeof(val),"%s%d.%d",value<0?"-":"",abs(value)/10,abs(value)%10);
-  if(stamp[0])snprintf(json,sizeof(json),R"({"value":%s,"measured_at":"%s"})",val,stamp);
+  if(stamp[0])snprintf(json,sizeof(json),R"({"value":%s,"%s":"%s"})",val,profile::measurement,stamp);
   else snprintf(json,sizeof(json),R"({"value":%s})",val);
-  mqtt.publish(topic,retained?1:0,retained,json,true);
+  if (!(mode>=3?mqtt.telemetry(topic,json,false,true):emitState(topic,json,retained))) refreshAriston();
 }
 
 
@@ -103,7 +178,7 @@ void Schedule::start(ebus::Bus* bus, ebus::Request* request,
     });
 
     // Start the scheduleRunner task
-    xTaskCreate(&Schedule::taskFunc, "scheduleRunner", 6144, this, 2,
+    xTaskCreate(&Schedule::taskFunc, "scheduleRunner", 8192, this, 2,
                 &scheduleTaskHandle);
 
     // enqueue Inquiry of Existence at startup to discover all devices
@@ -468,6 +543,7 @@ void Schedule::taskFunc(void* arg) {
   for (;;) {
     if (self->stopRunner) vTaskDelete(NULL);
     self->handleEventQueue();
+    if (!self->forward) renderState();
     self->handleCommandQueue();
     vTaskDelay(1);  // short delay to yield CPU
   }
@@ -505,6 +581,7 @@ void Schedule::handleEventQueue() {
 
           deviceManager.collectData(event->data.master, event->data.slave);
 
+          solicited=event->data.messageType==ebus::MessageType::active;
           switch (event->data.messageType) {
             case ebus::MessageType::active:
               schedule.processActive(event->mode,
@@ -522,6 +599,7 @@ void Schedule::handleEventQueue() {
             default:
               break;
           }
+          solicited=false;
         } break;
         case CallbackType::error: {
           std::string payload = event->data.message + " : master '" +

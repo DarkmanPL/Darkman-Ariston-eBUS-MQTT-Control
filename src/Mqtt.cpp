@@ -15,6 +15,17 @@
 #include "main.hpp"
 
 Mqtt mqtt;
+extern bool passiveAriston(const char*,const char*);
+extern void refreshAriston();
+
+bool Mqtt::telemetry(const char* topic,const char* payload,bool retain,bool prefix) {
+  if (!enabled || !connected || !client) return false;
+  std::string path=prefix?rootTopic+topic:std::string(topic);
+  if(esp_mqtt_client_enqueue(client,path.c_str(),payload,0,retain?1:0,retain,true)>=0) return true;
+  extern void countMqttError();
+  countMqttError();
+  return false;
+}
 
 namespace {
 std::string printJson(cJSON* node, const char* fallback = "{}") {
@@ -171,6 +182,7 @@ void Mqtt::publishValue(const std::string& name, const std::string& valueJson) {
   std::transform(subTopic.begin(), subTopic.end(), subTopic.begin(),
                  [](unsigned char c) { return std::tolower(c); });
 
+  if (passiveAriston(subTopic.c_str(),valueJson.c_str())) return;
   std::string topic = "values/" + subTopic;
   mqtt.publish(topic.c_str(), 0, false, valueJson.c_str());
 }
@@ -211,6 +223,7 @@ void Mqtt::eventHandler(void* handler_args, esp_event_base_t base,
     case MQTT_EVENT_CONNECTED: {
       logger.debug("MQTT connected");
       self->connected = true;
+      refreshAriston();
       esp_mqtt_client_subscribe(self->client, self->requestTopic.c_str(), 0);
 
       mqtt.publish(mqtt.willTopic.c_str(), 0, true, "{ \"value\": \"online\" }",
@@ -254,7 +267,7 @@ void Mqtt::eventHandler(void* handler_args, esp_event_base_t base,
         if(!event->retain && cJSON_IsString(op)){
           const bool write=!strcmp(op->valuestring,"set");
           const double age=cJSON_IsNumber(ts)?difftime(time(nullptr),0)-ts->valuedouble:999;
-          if(!strcmp(op->valuestring,"ping"))mqtt.publish("ari/status",0,false,"v2026.12.3");
+          if(!strcmp(op->valuestring,"ping"))mqtt.publish("ari/status",0,false,"v2026.12.4");
           else if((write||!strcmp(op->valuestring,"read")) && cJSON_IsString(key)
                && (!write||cJSON_IsNumber(value)) && age>=-2 && age<10){
             auto cmd=ari::command(key->valuestring,write,write?value->valuedouble:0);

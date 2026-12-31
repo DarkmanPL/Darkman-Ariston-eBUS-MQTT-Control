@@ -86,6 +86,7 @@ class Mqtt {
   const std::string& getRootTopic() const;
   const std::string& getWillTopic() const;
 
+  bool telemetry(const char* topic,const char* payload,bool retain,bool prefix);
   void publish(const char* topic, uint8_t qos, bool retain,
                const char* payload = nullptr, bool prefix = true);
 

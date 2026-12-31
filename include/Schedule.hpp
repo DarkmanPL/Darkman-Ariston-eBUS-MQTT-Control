@@ -133,7 +133,7 @@ class Schedule {
     } data;
   };
 
-  ebus::Queue<CallbackEvent*> eventQueue{8};
+  ebus::Queue<CallbackEvent*> eventQueue{32};
 
   TaskHandle_t scheduleTaskHandle;
 
